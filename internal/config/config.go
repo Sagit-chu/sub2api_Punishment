@@ -10,7 +10,8 @@ import (
 
 type Config struct {
 	BaseURL         string
-	AdminAPIKey     string
+	AdminEmail      string
+	AdminPassword   string
 	PollInterval    time.Duration
 	LookbackWindow  time.Duration
 	PageSize        int
@@ -30,7 +31,8 @@ type Config struct {
 func LoadFromEnv(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		BaseURL:         strings.TrimRight(strings.TrimSpace(getenv("SUB2API_BASE_URL")), "/"),
-		AdminAPIKey:     strings.TrimSpace(getenv("SUB2API_ADMIN_API_KEY")),
+		AdminEmail:      strings.TrimSpace(getenv("SUB2API_ADMIN_EMAIL")),
+		AdminPassword:   strings.TrimSpace(getenv("SUB2API_ADMIN_PASSWORD")),
 		PollInterval:    durationEnv(getenv, "POLL_INTERVAL", 5*time.Second),
 		LookbackWindow:  durationEnv(getenv, "LOOKBACK_WINDOW", 2*time.Minute),
 		PageSize:        intEnv(getenv, "PAGE_SIZE", 100),
@@ -50,8 +52,10 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 	switch {
 	case cfg.BaseURL == "":
 		return Config{}, errors.New("SUB2API_BASE_URL is required")
-	case cfg.AdminAPIKey == "":
-		return Config{}, errors.New("SUB2API_ADMIN_API_KEY is required")
+	case cfg.AdminEmail == "":
+		return Config{}, errors.New("SUB2API_ADMIN_EMAIL is required")
+	case cfg.AdminPassword == "":
+		return Config{}, errors.New("SUB2API_ADMIN_PASSWORD is required")
 	case cfg.PenaltyAmount <= 0:
 		return Config{}, errors.New("PENALTY_AMOUNT must be greater than zero")
 	case len(cfg.MatchCodes) == 0:

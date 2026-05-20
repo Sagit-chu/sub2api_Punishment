@@ -12,7 +12,8 @@ Standalone sidecar for fixed-amount punishment of explicit upstream image policy
 ## Required Environment Variables
 
 - `SUB2API_BASE_URL`
-- `SUB2API_ADMIN_API_KEY`
+- `SUB2API_ADMIN_EMAIL`
+- `SUB2API_ADMIN_PASSWORD`
 
 ## Safe Rollout
 

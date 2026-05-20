@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func TestLoadFromEnvRequiresBaseURLAndAPIKey(t *testing.T) {
+func TestLoadFromEnvRequiresBaseURLAdminEmailAndPassword(t *testing.T) {
 	_, err := LoadFromEnv(func(string) string { return "" })
 	if err == nil {
 		t.Fatal("expected missing required env error")
@@ -17,8 +17,10 @@ func TestLoadFromEnvAppliesDefaults(t *testing.T) {
 		switch key {
 		case "SUB2API_BASE_URL":
 			return "https://relay.example.com"
-		case "SUB2API_ADMIN_API_KEY":
-			return "sk-admin"
+		case "SUB2API_ADMIN_EMAIL":
+			return "admin@example.com"
+		case "SUB2API_ADMIN_PASSWORD":
+			return "secret"
 		default:
 			return ""
 		}

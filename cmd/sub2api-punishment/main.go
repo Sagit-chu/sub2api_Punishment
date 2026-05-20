@@ -26,6 +26,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	client, err := sub2api.NewClient(cfg.BaseURL, cfg.AdminEmail, cfg.AdminPassword, cfg.HTTPTimeout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		os.Exit(1)
+	}
+
 	runner := app.Runner{
 		Config: app.Config{
 			PollInterval:   cfg.PollInterval,
@@ -36,7 +42,7 @@ func main() {
 			MatchCodes:     cfg.MatchCodes,
 			DryRun:         cfg.DryRun,
 		},
-		Client: sub2api.NewClient(cfg.BaseURL, cfg.AdminAPIKey, cfg.HTTPTimeout),
+		Client: client,
 		Store:  store,
 	}
 
