@@ -32,7 +32,6 @@ func (r Runner) RunOnce(ctx context.Context) (Summary, error) {
 			EndTime:   now,
 			Page:      page,
 			PageSize:  r.Config.PageSize,
-			Q:         "policy_violation",
 			View:      "all",
 		})
 		if err != nil {

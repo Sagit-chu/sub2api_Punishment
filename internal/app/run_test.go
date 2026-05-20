@@ -116,6 +116,52 @@ func TestRunOnceStoresFallbackEvidenceWithoutPunishing(t *testing.T) {
 	}
 }
 
+func TestRunOnceDoesNotPrefilterOutSecurityPolicyMessages(t *testing.T) {
+	client := &stubClient{
+		requireEmptyListQuery: true,
+		listItems: []sub2api.UpstreamError{{
+			ID:              58580,
+			UserID:          int64Ptr(1),
+			ClientRequestID: "f489f1fa-f27a-47c6-bcd5-f8abf2c8ee6d",
+			RequestID:       "01ca99b7-fd0e-4b42-82fe-0885b465e723",
+			Message:         "Denied by Security Policy: A 10x credit penalty has been incurred for this request.",
+		}},
+		details: map[int64]sub2api.UpstreamErrorDetail{
+			58580: {
+				UpstreamError:        sub2api.UpstreamError{ID: 58580, UserID: int64Ptr(1), ClientRequestID: "f489f1fa-f27a-47c6-bcd5-f8abf2c8ee6d", RequestID: "01ca99b7-fd0e-4b42-82fe-0885b465e723"},
+				UpstreamErrorMessage: "图片疑似违规，已自动隐藏并按违规处理；管理员复核后如误判可恢复",
+				UpstreamErrorDetail:  `{"error":{"code":"auto_suspected_policy_violation","message":"图片疑似违规，已自动隐藏并按违规处理；管理员复核后如误判可恢复","type":"invalid_request_error"}}`,
+			},
+		},
+	}
+	store := newMemoryStore()
+	runner := Runner{
+		Config: Config{
+			PollInterval:   5 * time.Second,
+			LookbackWindow: 5 * time.Minute,
+			PageSize:       100,
+			PenaltyEnabled: true,
+			PenaltyAmount:  10,
+			MatchCodes:     []string{"content_policy_violation", "auto_suspected_policy_violation"},
+			DryRun:         true,
+		},
+		Client: client,
+		Store:  store,
+		Now:    func() time.Time { return time.Unix(600, 0).UTC() },
+	}
+
+	summary, err := runner.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("RunOnce returned error: %v", err)
+	}
+	if summary.Scanned != 1 {
+		t.Fatalf("Scanned = %d, want 1", summary.Scanned)
+	}
+	if _, ok := store.records["f489f1fa-f27a-47c6-bcd5-f8abf2c8ee6d"]; !ok {
+		t.Fatal("expected detected record for security policy message")
+	}
+}
+
 func TestReplayUsesExplicitWindow(t *testing.T) {
 	store := newMemoryStore()
 	runner := Runner{
@@ -200,14 +246,18 @@ func (m *memoryStore) ListFailed(_ context.Context) ([]state.Record, error) {
 }
 
 type stubClient struct {
-	listItems     []sub2api.UpstreamError
-	details       map[int64]sub2api.UpstreamErrorDetail
-	logs          []sub2api.SystemLog
-	subtractCalls int
-	subtractErr   error
+	requireEmptyListQuery bool
+	listItems             []sub2api.UpstreamError
+	details               map[int64]sub2api.UpstreamErrorDetail
+	logs                  []sub2api.SystemLog
+	subtractCalls         int
+	subtractErr           error
 }
 
-func (s *stubClient) ListUpstreamErrors(context.Context, sub2api.Query) ([]sub2api.UpstreamError, error) {
+func (s *stubClient) ListUpstreamErrors(_ context.Context, query sub2api.Query) ([]sub2api.UpstreamError, error) {
+	if s.requireEmptyListQuery && query.Q != "" {
+		return nil, nil
+	}
 	return s.listItems, nil
 }
 
