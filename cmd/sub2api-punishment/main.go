@@ -44,6 +44,7 @@ func main() {
 		},
 		Client: client,
 		Store:  store,
+		Log:    os.Stdout,
 	}
 
 	if len(os.Args) < 2 {

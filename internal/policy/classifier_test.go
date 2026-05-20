@@ -33,3 +33,11 @@ func TestBuildPenaltyKeyFallsBackToUserAndRequestID(t *testing.T) {
 		t.Fatalf("BuildPenaltyKey = (%q, %t), want 42:req-1/true", key, ok)
 	}
 }
+
+func TestBuildPenaltyNoteUsesRequestedMessage(t *testing.T) {
+	got := BuildPenaltyNote("content_policy_violation", "creq-1", "req-1", 99)
+	want := "Denied by Security Policy: A 10x credit penalty has been incurred for this request."
+	if got != want {
+		t.Fatalf("BuildPenaltyNote = %q, want %q", got, want)
+	}
+}

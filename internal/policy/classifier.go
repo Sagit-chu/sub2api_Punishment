@@ -43,13 +43,7 @@ func BuildPenaltyKey(clientRequestID string, userID int64, requestID string) (st
 }
 
 func BuildPenaltyNote(code, clientRequestID, requestID string, opsErrorID int64) string {
-	return fmt.Sprintf(
-		"image policy violation; code=%s; client_request_id=%s; request_id=%s; ops_error_id=%d",
-		strings.TrimSpace(code),
-		strings.TrimSpace(clientRequestID),
-		strings.TrimSpace(requestID),
-		opsErrorID,
-	)
+	return "Denied by Security Policy: A 10x credit penalty has been incurred for this request."
 }
 
 func BuildIdempotencyKey(penaltyKey string) string {

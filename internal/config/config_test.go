@@ -40,6 +40,9 @@ func TestLoadFromEnvAppliesDefaults(t *testing.T) {
 	if cfg.PageSize != 100 {
 		t.Fatalf("PageSize = %d, want 100", cfg.PageSize)
 	}
+	if cfg.RetentionWindow != 7*24*time.Hour {
+		t.Fatalf("RetentionWindow = %v, want 168h", cfg.RetentionWindow)
+	}
 	if cfg.DryRun {
 		t.Fatal("DryRun should default to false and be enabled explicitly during rollout")
 	}

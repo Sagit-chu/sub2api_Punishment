@@ -9,13 +9,14 @@ import (
 )
 
 type Config struct {
-	PollInterval   time.Duration
-	LookbackWindow time.Duration
-	PageSize       int
-	PenaltyEnabled bool
-	PenaltyAmount  float64
-	MatchCodes     []string
-	DryRun         bool
+	PollInterval    time.Duration
+	LookbackWindow  time.Duration
+	RetentionWindow time.Duration
+	PageSize        int
+	PenaltyEnabled  bool
+	PenaltyAmount   float64
+	MatchCodes      []string
+	DryRun          bool
 }
 
 type Client interface {
@@ -31,6 +32,7 @@ type Store interface {
 	MarkPenalized(context.Context, string) error
 	MarkFailed(context.Context, string, string, string) error
 	ListFailed(context.Context) ([]state.Record, error)
+	PruneOlderThan(context.Context, time.Time) error
 }
 
 type Summary struct {

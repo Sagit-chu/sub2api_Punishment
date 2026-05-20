@@ -14,6 +14,7 @@ type Config struct {
 	AdminPassword   string
 	PollInterval    time.Duration
 	LookbackWindow  time.Duration
+	RetentionWindow time.Duration
 	PageSize        int
 	PenaltyEnabled  bool
 	PenaltyAmount   float64
@@ -35,6 +36,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		AdminPassword:   strings.TrimSpace(getenv("SUB2API_ADMIN_PASSWORD")),
 		PollInterval:    durationEnv(getenv, "POLL_INTERVAL", 5*time.Second),
 		LookbackWindow:  durationEnv(getenv, "LOOKBACK_WINDOW", 2*time.Minute),
+		RetentionWindow: durationEnv(getenv, "RETENTION_WINDOW", 7*24*time.Hour),
 		PageSize:        intEnv(getenv, "PAGE_SIZE", 100),
 		PenaltyEnabled:  boolEnv(getenv, "PENALTY_ENABLED", true),
 		PenaltyAmount:   floatEnv(getenv, "PENALTY_AMOUNT", 1.0),

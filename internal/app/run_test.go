@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -162,6 +163,51 @@ func TestRunOnceDoesNotPrefilterOutSecurityPolicyMessages(t *testing.T) {
 	}
 }
 
+func TestRunOnceLogsPenalizedEventDetails(t *testing.T) {
+	client := &stubClient{
+		listItems: []sub2api.UpstreamError{{ID: 9, UserID: int64Ptr(42), ClientRequestID: "creq-1", RequestID: "req-1", Message: "policy"}},
+		details: map[int64]sub2api.UpstreamErrorDetail{
+			9: {UpstreamError: sub2api.UpstreamError{ID: 9, UserID: int64Ptr(42), ClientRequestID: "creq-1", RequestID: "req-1"}, UpstreamErrorDetail: `{"error":{"code":"content_policy_violation"}}`},
+		},
+	}
+	store := newMemoryStore()
+	var buf sinkBuffer
+	runner := Runner{
+		Config: Config{
+			PollInterval:   5 * time.Second,
+			LookbackWindow: 2 * time.Minute,
+			PageSize:       100,
+			PenaltyEnabled: true,
+			PenaltyAmount:  0.3,
+			MatchCodes:     []string{"content_policy_violation", "auto_suspected_policy_violation"},
+			DryRun:         false,
+		},
+		Client: client,
+		Store:  store,
+		Now:    func() time.Time { return time.Unix(120, 0).UTC() },
+		Log:    io.Writer(&buf),
+	}
+
+	if _, err := runner.RunOnce(context.Background()); err != nil {
+		t.Fatalf("RunOnce returned error: %v", err)
+	}
+	got := buf.String()
+	if got == "" {
+		t.Fatal("expected log output")
+	}
+	for _, want := range []string{
+		"event=penalized",
+		"user_id=42",
+		"amount=0.30",
+		"code=content_policy_violation",
+		"client_request_id=creq-1",
+	} {
+		if !contains(got, want) {
+			t.Fatalf("log output missing %q: %s", want, got)
+		}
+	}
+}
+
 func TestReplayUsesExplicitWindow(t *testing.T) {
 	store := newMemoryStore()
 	runner := Runner{
@@ -197,6 +243,35 @@ func TestListFailedReturnsStoreRows(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].PenaltyKey != "creq-1" {
 		t.Fatalf("ListFailed = %+v", items)
+	}
+}
+
+func TestRunOncePrunesOldRecordsBeforeProcessing(t *testing.T) {
+	store := newMemoryStore()
+	store.records["old"] = state.Record{
+		PenaltyKey: "old",
+		Status:     state.StatusPenalized,
+		UpdatedAt:  time.Unix(0, 0).UTC(),
+	}
+	runner := Runner{
+		Config: Config{
+			PollInterval:    5 * time.Second,
+			LookbackWindow:  2 * time.Minute,
+			PageSize:        100,
+			RetentionWindow: 7 * 24 * time.Hour,
+			MatchCodes:      []string{"content_policy_violation"},
+			DryRun:          true,
+		},
+		Client: &stubClient{},
+		Store:  store,
+		Now:    func() time.Time { return time.Unix(8*24*3600, 0).UTC() },
+	}
+
+	if _, err := runner.RunOnce(context.Background()); err != nil {
+		t.Fatalf("RunOnce returned error: %v", err)
+	}
+	if _, ok := store.records["old"]; ok {
+		t.Fatal("expected old record to be pruned")
 	}
 }
 
@@ -245,6 +320,15 @@ func (m *memoryStore) ListFailed(_ context.Context) ([]state.Record, error) {
 	return out, nil
 }
 
+func (m *memoryStore) PruneOlderThan(_ context.Context, cutoff time.Time) error {
+	for key, record := range m.records {
+		if record.UpdatedAt.Before(cutoff) {
+			delete(m.records, key)
+		}
+	}
+	return nil
+}
+
 type stubClient struct {
 	requireEmptyListQuery bool
 	listItems             []sub2api.UpstreamError
@@ -276,4 +360,30 @@ func (s *stubClient) ListSystemLogs(context.Context, sub2api.Query) ([]sub2api.S
 func (s *stubClient) SubtractBalance(context.Context, int64, float64, string, string) error {
 	s.subtractCalls++
 	return s.subtractErr
+}
+
+type sinkBuffer struct {
+	data []byte
+}
+
+func (b *sinkBuffer) Write(p []byte) (int, error) {
+	b.data = append(b.data, p...)
+	return len(p), nil
+}
+
+func (b *sinkBuffer) String() string {
+	return string(b.data)
+}
+
+func contains(haystack, needle string) bool {
+	return len(needle) == 0 || (len(haystack) >= len(needle) && stringsContains(haystack, needle))
+}
+
+func stringsContains(haystack, needle string) bool {
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		if haystack[i:i+len(needle)] == needle {
+			return true
+		}
+	}
+	return false
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ type Runner struct {
 	Client Client
 	Store  Store
 	Now    func() time.Time
+	Log    io.Writer
 }
 
 func (r Runner) RunOnce(ctx context.Context) (Summary, error) {
@@ -24,6 +26,9 @@ func (r Runner) RunOnce(ctx context.Context) (Summary, error) {
 		now = r.Now().UTC()
 	}
 	start := now.Add(-r.Config.LookbackWindow)
+	if r.Config.RetentionWindow > 0 {
+		_ = r.Store.PruneOlderThan(ctx, now.Add(-r.Config.RetentionWindow))
+	}
 
 	var summary Summary
 	for page := 1; ; page++ {
@@ -151,12 +156,16 @@ func (r Runner) RunOnce(ctx context.Context) (Summary, error) {
 					summary.Retryable++
 				}
 				_ = r.Store.MarkFailed(ctx, penaltyKey, status, err.Error())
+				r.logf("event=penalty_failed user_id=%d amount=%.2f code=%s client_request_id=%s request_id=%s ops_error_id=%d status=%s error=%q\n",
+					userID, r.Config.PenaltyAmount, code, detail.ClientRequestID, detail.RequestID, detail.ID, status, err.Error())
 				continue
 			}
 
 			if err := r.Store.MarkPenalized(ctx, penaltyKey); err != nil {
 				return summary, err
 			}
+			r.logf("event=penalized user_id=%d amount=%.2f code=%s client_request_id=%s request_id=%s ops_error_id=%d at=%s\n",
+				userID, r.Config.PenaltyAmount, code, detail.ClientRequestID, detail.RequestID, detail.ID, now.Format(time.RFC3339))
 			summary.Penalized++
 		}
 
@@ -203,4 +212,11 @@ func userIDValue(v *int64) int64 {
 		return 0
 	}
 	return *v
+}
+
+func (r Runner) logf(format string, args ...any) {
+	if r.Log == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(r.Log, format, args...)
 }

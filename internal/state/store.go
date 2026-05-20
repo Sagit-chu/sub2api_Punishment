@@ -170,3 +170,18 @@ func (s *Store) ListFailed(ctx context.Context) ([]Record, error) {
 	}
 	return out, rows.Err()
 }
+
+func (s *Store) PruneOlderThan(ctx context.Context, cutoff time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM audit_records
+		 WHERE updated_at < ?
+	`, cutoff.UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
