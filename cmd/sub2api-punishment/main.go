@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"sub2api-punishment/internal/alert"
 	"sub2api-punishment/internal/app"
 	"sub2api-punishment/internal/config"
 	"sub2api-punishment/internal/state"
@@ -32,19 +33,38 @@ func main() {
 		os.Exit(1)
 	}
 
+	var notifier *alert.Notifier
+	if cfg.SMTPEnabled && len(cfg.AlertThresholdLevels) > 0 {
+		notifier = alert.NewNotifier(alert.Config{
+			Store:           store,
+			UserClient:      client,
+			Sender:          alert.SMTPSender{Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFromEmail, FromName: cfg.SMTPFromName, UseTLS: cfg.SMTPUseTLS},
+			Thresholds:      cfg.AlertThresholdLevels,
+			RetentionWindow: cfg.RetentionWindow,
+			SubjectTemplate: cfg.AlertEmailSubject,
+			BodyTemplate:    cfg.AlertEmailTemplate,
+			Log:             os.Stdout,
+		})
+	}
+
 	runner := app.Runner{
 		Config: app.Config{
-			PollInterval:   cfg.PollInterval,
-			LookbackWindow: cfg.LookbackWindow,
-			PageSize:       cfg.PageSize,
-			PenaltyEnabled: cfg.PenaltyEnabled,
-			PenaltyAmount:  cfg.PenaltyAmount,
-			MatchCodes:     cfg.MatchCodes,
-			DryRun:         cfg.DryRun,
+			PollInterval:         cfg.PollInterval,
+			LookbackWindow:       cfg.LookbackWindow,
+			RetentionWindow:      cfg.RetentionWindow,
+			PageSize:             cfg.PageSize,
+			PenaltyEnabled:       cfg.PenaltyEnabled,
+			PenaltyAmount:        cfg.PenaltyAmount,
+			PenaltyCurrency:      cfg.PenaltyCurrency,
+			MatchCodes:           cfg.MatchCodes,
+			DryRun:               cfg.DryRun,
+			AlertEnabled:         cfg.SMTPEnabled,
+			AlertThresholdLevels: cfg.AlertThresholdLevels,
 		},
-		Client: client,
-		Store:  store,
-		Log:    os.Stdout,
+		Client:   client,
+		Store:    store,
+		Notifier: notifier,
+		Log:      os.Stdout,
 	}
 
 	if len(os.Args) < 2 {

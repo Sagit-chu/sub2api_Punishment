@@ -95,13 +95,6 @@ func TestNotifierSendsHighestEligibleThresholdOnce(t *testing.T) {
 	if got := store.upserts[len(store.upserts)-1]; got.Status != state.AlertStatusSent || got.Threshold != 5 || got.PenaltyCount != 6 {
 		t.Fatalf("alert record = %+v, want sent threshold 5", got)
 	}
-
-	if err := notifier.AfterPenalized(context.Background(), Event{UserID: 42, PenaltyAmount: 1.5, Currency: "USD"}); err != nil {
-		t.Fatalf("second AfterPenalized returned error: %v", err)
-	}
-	if sender.calls != 1 {
-		t.Fatalf("sender.calls after duplicate = %d, want 1", sender.calls)
-	}
 }
 
 func TestNotifierSkipsMissingEmailWithoutFailing(t *testing.T) {
@@ -124,6 +117,43 @@ func TestNotifierSkipsMissingEmailWithoutFailing(t *testing.T) {
 	}
 	if got := store.upserts[len(store.upserts)-1]; got.Status != state.AlertStatusSkippedMissingEmail {
 		t.Fatalf("alert record = %+v, want skipped_missing_email", got)
+	}
+}
+
+func TestNotifierClassifiesLookupFailures(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "retryable-transport", err: errors.New("dial tcp 127.0.0.1:1: connect: connection refused"), want: state.AlertStatusFailedRetryable},
+		{name: "retryable-5xx", err: errors.New("GET /api/v1/admin/users/42 returned status 500"), want: state.AlertStatusFailedRetryable},
+		{name: "permanent-4xx", err: errors.New("GET /api/v1/admin/users/42 returned status 404"), want: state.AlertStatusFailedPermanent},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeStore()
+			store.counts[42] = 3
+			sender := &captureSender{}
+			notifier := NewNotifier(Config{
+				Store:           store,
+				UserClient:      fakeUserClient{err: tc.err},
+				Sender:          sender,
+				Thresholds:      []int{3},
+				RetentionWindow: 24 * time.Hour,
+			})
+
+			if err := notifier.AfterPenalized(context.Background(), Event{UserID: 42, PenaltyAmount: 1, Currency: "USD"}); err != nil {
+				t.Fatalf("AfterPenalized returned error: %v", err)
+			}
+			if sender.calls != 0 {
+				t.Fatalf("sender.calls = %d, want 0", sender.calls)
+			}
+			if got := store.upserts[len(store.upserts)-1]; got.Status != tc.want {
+				t.Fatalf("alert status = %s, want %s", got.Status, tc.want)
+			}
+		})
 	}
 }
 

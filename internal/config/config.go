@@ -63,7 +63,6 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		DryRun:             boolEnv(getenv, "DRY_RUN", false),
 		SMTPEnabled:        boolEnv(getenv, "SMTP_ENABLED", false),
 		SMTPHost:           strings.TrimSpace(getenv("SMTP_HOST")),
-		SMTPPort:           intEnv(getenv, "SMTP_PORT", 587),
 		SMTPUsername:       strings.TrimSpace(getenv("SMTP_USERNAME")),
 		SMTPPassword:       strings.TrimSpace(getenv("SMTP_PASSWORD")),
 		SMTPFromEmail:      strings.TrimSpace(getenv("SMTP_FROM_EMAIL")),
@@ -72,6 +71,12 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		AlertEmailSubject:  stringEnv(getenv, "ALERT_EMAIL_SUBJECT", "[Sub2API] Account policy warning"),
 		AlertEmailTemplate: strings.TrimSpace(getenv("ALERT_EMAIL_TEMPLATE")),
 	}
+
+	smtpPort, err := smtpPortEnv(getenv, cfg.SMTPEnabled)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.SMTPPort = smtpPort
 
 	thresholds, err := intCSVEnv(getenv("ALERT_THRESHOLD_LEVELS"))
 	if err != nil {
@@ -123,6 +128,21 @@ func boolEnv(getenv func(string) string, key string, fallback bool) bool {
 	default:
 		return fallback
 	}
+}
+
+func smtpPortEnv(getenv func(string) string, enabled bool) (int, error) {
+	value := strings.TrimSpace(getenv("SMTP_PORT"))
+	if value == "" {
+		return 587, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		if enabled {
+			return 0, fmt.Errorf("SMTP_PORT must be a positive integer when SMTP_ENABLED=true")
+		}
+		return 587, nil
+	}
+	return parsed, nil
 }
 
 func intEnv(getenv func(string) string, key string, fallback int) int {

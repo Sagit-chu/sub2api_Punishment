@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"sub2api-punishment/internal/alert"
 	"sub2api-punishment/internal/state"
 	"sub2api-punishment/internal/sub2api"
 )
@@ -273,6 +274,96 @@ func TestRunOncePrunesOldRecordsBeforeProcessing(t *testing.T) {
 	if _, ok := store.records["old"]; ok {
 		t.Fatal("expected old record to be pruned")
 	}
+}
+
+func TestRunOnceSendsAlertOnlyAfterSuccessfulPenalty(t *testing.T) {
+	client := &stubClient{
+		listItems: []sub2api.UpstreamError{{ID: 9, UserID: int64Ptr(42), ClientRequestID: "creq-1", RequestID: "req-1", Message: "policy"}},
+		details: map[int64]sub2api.UpstreamErrorDetail{
+			9: {UpstreamError: sub2api.UpstreamError{ID: 9, UserID: int64Ptr(42), ClientRequestID: "creq-1", RequestID: "req-1"}, UpstreamErrorMessage: `{"error":{"code":"content_policy_violation"}}`},
+		},
+	}
+	alerts := &stubNotifier{}
+	runner := Runner{
+		Config: Config{
+			PollInterval:         5 * time.Second,
+			LookbackWindow:       2 * time.Minute,
+			RetentionWindow:      7 * 24 * time.Hour,
+			PageSize:             100,
+			PenaltyEnabled:       true,
+			PenaltyAmount:        0.3,
+			PenaltyCurrency:      "USD",
+			MatchCodes:           []string{"content_policy_violation"},
+			DryRun:               false,
+			AlertEnabled:         true,
+			AlertThresholdLevels: []int{3, 5, 10},
+		},
+		Client:   client,
+		Store:    newMemoryStore(),
+		Notifier: alerts,
+		Now:      func() time.Time { return time.Unix(120, 0).UTC() },
+	}
+
+	if _, err := runner.RunOnce(context.Background()); err != nil {
+		t.Fatalf("RunOnce returned error: %v", err)
+	}
+	if alerts.calls != 1 {
+		t.Fatalf("alerts.calls = %d, want 1", alerts.calls)
+	}
+	if alerts.last.UserID != 42 {
+		t.Fatalf("alert user_id = %d, want 42", alerts.last.UserID)
+	}
+	if alerts.last.Currency != "USD" {
+		t.Fatalf("alert currency = %q, want USD", alerts.last.Currency)
+	}
+}
+
+func TestRunOnceDoesNotFailWhenAlertSideEffectFails(t *testing.T) {
+	client := &stubClient{
+		listItems: []sub2api.UpstreamError{{ID: 9, UserID: int64Ptr(42), ClientRequestID: "creq-1", RequestID: "req-1", Message: "policy"}},
+		details: map[int64]sub2api.UpstreamErrorDetail{
+			9: {UpstreamError: sub2api.UpstreamError{ID: 9, UserID: int64Ptr(42), ClientRequestID: "creq-1", RequestID: "req-1"}, UpstreamErrorMessage: `{"error":{"code":"content_policy_violation"}}`},
+		},
+	}
+	runner := Runner{
+		Config: Config{
+			PollInterval:         5 * time.Second,
+			LookbackWindow:       2 * time.Minute,
+			RetentionWindow:      7 * 24 * time.Hour,
+			PageSize:             100,
+			PenaltyEnabled:       true,
+			PenaltyAmount:        0.3,
+			PenaltyCurrency:      "USD",
+			MatchCodes:           []string{"content_policy_violation"},
+			DryRun:               false,
+			AlertEnabled:         true,
+			AlertThresholdLevels: []int{3},
+		},
+		Client:   client,
+		Store:    newMemoryStore(),
+		Notifier: &stubNotifier{err: errors.New("smtp down")},
+		Now:      func() time.Time { return time.Unix(120, 0).UTC() },
+	}
+
+	summary, err := runner.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("RunOnce returned error: %v", err)
+	}
+	if summary.Penalized != 1 {
+		t.Fatalf("Penalized = %d, want 1", summary.Penalized)
+	}
+}
+
+type stubNotifier struct {
+	calls int
+	last  alert.Event
+	err   error
+}
+
+func (s *stubNotifier) AfterPenalized(_ context.Context, event alert.Event) error {
+	s.calls++
+	s.last = event
+	return s.err
 }
 
 func int64Ptr(v int64) *int64 { return &v }

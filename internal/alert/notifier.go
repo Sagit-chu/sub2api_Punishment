@@ -2,8 +2,10 @@ package alert
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/smtp"
 	"strconv"
@@ -36,6 +38,7 @@ type Config struct {
 	RetentionWindow time.Duration
 	SubjectTemplate string
 	BodyTemplate    string
+	Log             io.Writer
 	Now             func() time.Time
 }
 
@@ -59,6 +62,7 @@ type Notifier struct {
 	retentionWindow time.Duration
 	subjectTemplate string
 	bodyTemplate    string
+	log             io.Writer
 	now             func() time.Time
 }
 
@@ -75,6 +79,7 @@ func NewNotifier(cfg Config) *Notifier {
 		retentionWindow: cfg.RetentionWindow,
 		subjectTemplate: strings.TrimSpace(cfg.SubjectTemplate),
 		bodyTemplate:    strings.TrimSpace(cfg.BodyTemplate),
+		log:             cfg.Log,
 		now:             now,
 	}
 }
@@ -97,18 +102,20 @@ func (n *Notifier) AfterPenalized(ctx context.Context, event Event) error {
 	user, err := n.userClient.GetUser(ctx, event.UserID)
 	if err != nil {
 		status := classifyLookupFailure(err)
-		return n.store.UpsertAlert(ctx, state.AlertRecord{
-			UserID:       event.UserID,
-			Threshold:    threshold,
-			PenaltyCount: count,
-			Status:       status,
-			LastError:    err.Error(),
-		})
+		if err := n.record(ctx, event.UserID, threshold, count, "", status, err.Error()); err != nil {
+			return err
+		}
+		n.logf("event=alert_failed user_id=%d threshold=%d status=%s error=%q\n", event.UserID, threshold, status, err.Error())
+		return nil
 	}
 
 	email := strings.TrimSpace(user.Email)
 	if email == "" {
-		return n.record(ctx, event.UserID, threshold, count, "", state.AlertStatusSkippedMissingEmail, "")
+		if err := n.record(ctx, event.UserID, threshold, count, "", state.AlertStatusSkippedMissingEmail, ""); err != nil {
+			return err
+		}
+		n.logf("event=alert_skipped_missing_email user_id=%d threshold=%d\n", event.UserID, threshold)
+		return nil
 	}
 
 	msg := Message{
@@ -119,10 +126,18 @@ func (n *Notifier) AfterPenalized(ctx context.Context, event Event) error {
 
 	if err := n.sender.Send(ctx, msg); err != nil {
 		status := classifySMTPFailure(err)
-		return n.record(ctx, event.UserID, threshold, count, email, status, err.Error())
+		if recordErr := n.record(ctx, event.UserID, threshold, count, email, status, err.Error()); recordErr != nil {
+			return recordErr
+		}
+		n.logf("event=alert_failed user_id=%d threshold=%d status=%s error=%q\n", event.UserID, threshold, status, err.Error())
+		return nil
 	}
 
-	return n.record(ctx, event.UserID, threshold, count, email, state.AlertStatusSent, "")
+	if err := n.record(ctx, event.UserID, threshold, count, email, state.AlertStatusSent, ""); err != nil {
+		return err
+	}
+	n.logf("event=alert_sent user_id=%d threshold=%d penalty_count=%d email=%s\n", event.UserID, threshold, count, email)
+	return nil
 }
 
 func (n *Notifier) highestEligibleThreshold(ctx context.Context, userID int64, count int) (int, bool, error) {
@@ -189,17 +204,19 @@ func render(template string, data map[string]string) string {
 }
 
 func classifyLookupFailure(err error) string {
-	if isRetryableSMTPishError(err) {
-		return state.AlertStatusFailedRetryable
+	if status, ok := parseHTTPStatus(err); ok {
+		if status >= 500 {
+			return state.AlertStatusFailedRetryable
+		}
+		if status >= 400 {
+			return state.AlertStatusFailedPermanent
+		}
 	}
-	if strings.Contains(strings.ToLower(err.Error()), "status 5") {
-		return state.AlertStatusFailedRetryable
-	}
-	return state.AlertStatusFailedPermanent
+	return state.AlertStatusFailedRetryable
 }
 
 func classifySMTPFailure(err error) string {
-	if isRetryableSMTPishError(err) {
+	if isRetryableTransportError(err) {
 		return state.AlertStatusFailedRetryable
 	}
 	msg := strings.ToLower(err.Error())
@@ -209,9 +226,22 @@ func classifySMTPFailure(err error) string {
 	return state.AlertStatusFailedPermanent
 }
 
-func isRetryableSMTPishError(err error) bool {
+func isRetryableTransportError(err error) bool {
 	var netErr net.Error
 	return errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary())
+}
+
+func parseHTTPStatus(err error) (int, bool) {
+	msg := strings.ToLower(err.Error())
+	idx := strings.LastIndex(msg, "status ")
+	if idx < 0 {
+		return 0, false
+	}
+	code, parseErr := strconv.Atoi(strings.TrimSpace(msg[idx+len("status "):]))
+	if parseErr != nil {
+		return 0, false
+	}
+	return code, true
 }
 
 type SMTPSender struct {
@@ -221,6 +251,7 @@ type SMTPSender struct {
 	Password string
 	From     string
 	FromName string
+	UseTLS   bool
 }
 
 func (s SMTPSender) Send(ctx context.Context, message Message) error {
@@ -237,12 +268,21 @@ func (s SMTPSender) Send(ctx context.Context, message Message) error {
 		return err
 	}
 	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
 
 	client, err := smtp.NewClient(conn, s.Host)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
+
+	if s.UseTLS {
+		if err := client.StartTLS(&tls.Config{ServerName: s.Host}); err != nil {
+			return err
+		}
+	}
 
 	if s.Username != "" || s.Password != "" {
 		if err := client.Auth(smtp.PlainAuth("", s.Username, s.Password, s.Host)); err != nil {
@@ -279,4 +319,11 @@ func formattedFrom(name, email string) string {
 		return email
 	}
 	return fmt.Sprintf("%s <%s>", name, email)
+}
+
+func (n *Notifier) logf(format string, args ...any) {
+	if n == nil || n.log == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(n.log, format, args...)
 }

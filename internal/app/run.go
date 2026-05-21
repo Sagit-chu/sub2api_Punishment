@@ -7,17 +7,19 @@ import (
 	"strings"
 	"time"
 
+	"sub2api-punishment/internal/alert"
 	"sub2api-punishment/internal/policy"
 	"sub2api-punishment/internal/state"
 	"sub2api-punishment/internal/sub2api"
 )
 
 type Runner struct {
-	Config Config
-	Client Client
-	Store  Store
-	Now    func() time.Time
-	Log    io.Writer
+	Config   Config
+	Client   Client
+	Store    Store
+	Notifier Notifier
+	Now      func() time.Time
+	Log      io.Writer
 }
 
 func (r Runner) RunOnce(ctx context.Context) (Summary, error) {
@@ -167,6 +169,16 @@ func (r Runner) RunOnce(ctx context.Context) (Summary, error) {
 			r.logf("event=penalized user_id=%d amount=%.2f code=%s client_request_id=%s request_id=%s ops_error_id=%d at=%s\n",
 				userID, r.Config.PenaltyAmount, code, detail.ClientRequestID, detail.RequestID, detail.ID, now.Format(time.RFC3339))
 			summary.Penalized++
+
+			if r.Notifier != nil && r.Config.AlertEnabled && len(r.Config.AlertThresholdLevels) > 0 {
+				if err := r.Notifier.AfterPenalized(ctx, alert.Event{
+					UserID:        userID,
+					PenaltyAmount: r.Config.PenaltyAmount,
+					Currency:      r.Config.PenaltyCurrency,
+				}); err != nil {
+					r.logf("event=alert_failed user_id=%d status=runner_hook error=%q\n", userID, err.Error())
+				}
+			}
 		}
 
 		if len(items) < r.Config.PageSize {

@@ -17,6 +17,8 @@
 - 查询时带回溯窗口，默认查看最近 `2m` 的事件，避免漏掉刚写入的数据。
 - 命中规则只看明确的违规码，默认包含 `content_policy_violation` 和 `auto_suspected_policy_violation`。
 - 扣款结果、失败原因和重试状态统一落库到 SQLite，默认保留 `7d`，每次运行前会自动清理过期记录。
+- 可选的 SMTP 提醒会在用户成功扣款累计达到配置阈值时发送到该用户的 Sub2API 主邮箱。
+- 告警计数只统计本地 SQLite 中 `status=penalized` 的记录，窗口跟随 `RETENTION_WINDOW`。
 - `DRY_RUN=true` 时只记录不扣款，适合上线前验证；`DRY_RUN=false` 时执行真实扣款。
 
 ## 主要命令
@@ -50,6 +52,17 @@
 - `RETRY_BACKOFF_MAX`：最大退避，默认 `60s`
 - `LOG_LEVEL`：日志级别，默认 `info`
 - `DRY_RUN`：是否只记录不扣款，默认 `false`
+- `SMTP_ENABLED`：是否启用邮件提醒，默认 `false`
+- `SMTP_HOST`：SMTP 主机
+- `SMTP_PORT`：SMTP 端口，默认 `587`
+- `SMTP_USERNAME`：SMTP 用户名，可选
+- `SMTP_PASSWORD`：SMTP 密码，可选
+- `SMTP_FROM_EMAIL`：发件邮箱
+- `SMTP_FROM_NAME`：发件人名称，默认 `Sub2API Punishment`
+- `SMTP_USE_TLS`：是否启用 STARTTLS，默认 `true`
+- `ALERT_THRESHOLD_LEVELS`：提醒阈值，逗号分隔，例如 `3,5,10`
+- `ALERT_EMAIL_SUBJECT`：提醒邮件主题，默认 `[Sub2API] Account policy warning`
+- `ALERT_EMAIL_TEMPLATE`：提醒邮件正文模板，可选，支持 `{{user_id}}`、`{{penalty_count}}`、`{{threshold}}`、`{{penalty_amount}}`、`{{currency}}`、`{{window}}`
 
 示例：
 
@@ -62,6 +75,8 @@ LOOKBACK_WINDOW=2m
 RETENTION_WINDOW=7d
 PENALTY_AMOUNT=0.3
 DRY_RUN=false
+SMTP_ENABLED=false
+ALERT_THRESHOLD_LEVELS=3,5,10
 ```
 
 ## 部署方法
@@ -133,6 +148,8 @@ systemctl enable --now sub2api-punishment
 - 上线前先用 `DRY_RUN=true` 跑一段时间，确认命中规则和 SQLite 记录正常。
 - 确认日志里只出现预期的违规码后，再切换到 `DRY_RUN=false`。
 - 生产环境建议将 `PENALTY_AMOUNT`、`MATCH_CODES` 和 `RETENTION_WINDOW` 固定下来，避免频繁调整。
+- SMTP 提醒建议先保持 `SMTP_ENABLED=false` 做灰度验证，确认用户邮箱能正常从 Sub2API 读取后再打开。
+- 告警不会影响扣款主流程，SMTP 失败只会记录本地 `alert_records`。
 
 ## 开源协议
 

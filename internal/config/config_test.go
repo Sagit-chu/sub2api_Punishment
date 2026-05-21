@@ -82,6 +82,37 @@ func TestLoadFromEnvRejectsInvalidThresholdValue(t *testing.T) {
 	}
 }
 
+func TestLoadFromEnvRejectsInvalidSMTPPort(t *testing.T) {
+	_, err := LoadFromEnv(testEnv(map[string]string{
+		"SUB2API_BASE_URL":       "https://relay.example.com",
+		"SUB2API_ADMIN_EMAIL":    "admin@example.com",
+		"SUB2API_ADMIN_PASSWORD": "secret",
+		"SMTP_ENABLED":           "true",
+		"SMTP_HOST":              "smtp.example.com",
+		"SMTP_PORT":              "abc",
+		"SMTP_FROM_EMAIL":        "mailer@example.com",
+		"ALERT_THRESHOLD_LEVELS": "3,5",
+	}))
+	if err == nil {
+		t.Fatal("expected invalid SMTP port error")
+	}
+}
+
+func TestLoadFromEnvIgnoresInvalidSMTPPortWhenDisabled(t *testing.T) {
+	cfg, err := LoadFromEnv(testEnv(map[string]string{
+		"SUB2API_BASE_URL":       "https://relay.example.com",
+		"SUB2API_ADMIN_EMAIL":    "admin@example.com",
+		"SUB2API_ADMIN_PASSWORD": "secret",
+		"SMTP_PORT":              "abc",
+	}))
+	if err != nil {
+		t.Fatalf("LoadFromEnv returned error: %v", err)
+	}
+	if cfg.SMTPPort != 587 {
+		t.Fatalf("SMTPPort = %d, want default 587 when SMTP is disabled", cfg.SMTPPort)
+	}
+}
+
 func TestLoadFromEnvRejectsEnabledSMTPWithoutThresholds(t *testing.T) {
 	_, err := LoadFromEnv(testEnv(map[string]string{
 		"SUB2API_BASE_URL":       "https://relay.example.com",

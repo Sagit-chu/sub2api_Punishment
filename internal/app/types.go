@@ -4,19 +4,23 @@ import (
 	"context"
 	"time"
 
+	"sub2api-punishment/internal/alert"
 	"sub2api-punishment/internal/state"
 	"sub2api-punishment/internal/sub2api"
 )
 
 type Config struct {
-	PollInterval    time.Duration
-	LookbackWindow  time.Duration
-	RetentionWindow time.Duration
-	PageSize        int
-	PenaltyEnabled  bool
-	PenaltyAmount   float64
-	MatchCodes      []string
-	DryRun          bool
+	PollInterval         time.Duration
+	LookbackWindow       time.Duration
+	RetentionWindow      time.Duration
+	PageSize             int
+	PenaltyEnabled       bool
+	PenaltyAmount        float64
+	PenaltyCurrency      string
+	MatchCodes           []string
+	DryRun               bool
+	AlertEnabled         bool
+	AlertThresholdLevels []int
 }
 
 type Client interface {
@@ -33,6 +37,10 @@ type Store interface {
 	MarkFailed(context.Context, string, string, string) error
 	ListFailed(context.Context) ([]state.Record, error)
 	PruneOlderThan(context.Context, time.Time) error
+}
+
+type Notifier interface {
+	AfterPenalized(context.Context, alert.Event) error
 }
 
 type Summary struct {
