@@ -68,7 +68,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		SMTPFromEmail:      strings.TrimSpace(getenv("SMTP_FROM_EMAIL")),
 		SMTPFromName:       stringEnv(getenv, "SMTP_FROM_NAME", "Sub2API Punishment"),
 		SMTPUseTLS:         boolEnv(getenv, "SMTP_USE_TLS", true),
-		AlertEmailSubject:  stringEnv(getenv, "ALERT_EMAIL_SUBJECT", "[Sub2API] Account policy warning"),
+		AlertEmailSubject:  stringEnv(getenv, "ALERT_EMAIL_SUBJECT", "[{{from_name}}] 账户处罚提醒"),
 		AlertEmailTemplate: strings.TrimSpace(getenv("ALERT_EMAIL_TEMPLATE")),
 	}
 

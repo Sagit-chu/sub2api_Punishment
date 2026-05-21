@@ -78,6 +78,7 @@ func TestNotifierSendsHighestEligibleThresholdOnce(t *testing.T) {
 		Sender:          sender,
 		Thresholds:      []int{3, 5, 10},
 		RetentionWindow: 24 * time.Hour,
+		FromName:        "hostcentral",
 	})
 
 	if err := notifier.AfterPenalized(context.Background(), Event{UserID: 42, PenaltyAmount: 1.5, Currency: "USD"}); err != nil {
@@ -89,8 +90,12 @@ func TestNotifierSendsHighestEligibleThresholdOnce(t *testing.T) {
 	if sender.message.To != "user@example.com" {
 		t.Fatalf("To = %q, want user@example.com", sender.message.To)
 	}
-	if sender.message.Subject != "[Sub2API] Account policy warning" {
+	if sender.message.Subject != "[hostcentral] 账户处罚提醒" {
 		t.Fatalf("Subject = %q", sender.message.Subject)
+	}
+	wantBody := "您好，\n\n这是 hostcentral 的自动提醒。\n\n处罚原因：生成图片违规\n您的账户在最近 24h0m0s 内已累计成功处罚 6 次，达到提醒阈值 5 次。\n\n用户ID：42\n\n如后续继续触发处罚，系统可能发送进一步提醒。\n此邮件由系统自动发送，请勿直接回复。"
+	if sender.message.Body != wantBody {
+		t.Fatalf("Body = %q", sender.message.Body)
 	}
 	if got := store.upserts[len(store.upserts)-1]; got.Status != state.AlertStatusSent || got.Threshold != 5 || got.PenaltyCount != 6 {
 		t.Fatalf("alert record = %+v, want sent threshold 5", got)
@@ -207,17 +212,18 @@ func TestNotifierRendersTemplatePlaceholders(t *testing.T) {
 		Sender:          sender,
 		Thresholds:      []int{3},
 		RetentionWindow: 12 * time.Hour,
-		SubjectTemplate: "subject {{user_id}} {{threshold}}",
-		BodyTemplate:    "body {{penalty_count}} {{penalty_amount}} {{currency}} {{window}}",
+		FromName:        "hostcentral",
+		SubjectTemplate: "subject {{from_name}} {{user_id}} {{threshold}}",
+		BodyTemplate:    "body {{from_name}} {{penalty_count}} {{penalty_amount}} {{currency}} {{window}}",
 	})
 
 	if err := notifier.AfterPenalized(context.Background(), Event{UserID: 42, PenaltyAmount: 2.5, Currency: "USD"}); err != nil {
 		t.Fatalf("AfterPenalized returned error: %v", err)
 	}
-	if sender.message.Subject != "subject 42 3" {
+	if sender.message.Subject != "subject hostcentral 42 3" {
 		t.Fatalf("Subject = %q", sender.message.Subject)
 	}
-	if sender.message.Body != "body 3 2.50 USD 12h0m0s" {
+	if sender.message.Body != "body hostcentral 3 2.50 USD 12h0m0s" {
 		t.Fatalf("Body = %q", sender.message.Body)
 	}
 }

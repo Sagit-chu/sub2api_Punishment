@@ -275,7 +275,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		SMTPFromEmail:        strings.TrimSpace(getenv("SMTP_FROM_EMAIL")),
 		SMTPFromName:         stringEnv(getenv, "SMTP_FROM_NAME", "Sub2API Punishment"),
 		SMTPUseTLS:           boolEnv(getenv, "SMTP_USE_TLS", true),
-		AlertEmailSubject:    stringEnv(getenv, "ALERT_EMAIL_SUBJECT", "[Sub2API] Account policy warning"),
+		AlertEmailSubject:    stringEnv(getenv, "ALERT_EMAIL_SUBJECT", "[{{from_name}}] 账户处罚提醒"),
 		AlertEmailTemplate:   strings.TrimSpace(getenv("ALERT_EMAIL_TEMPLATE")),
 	}
 
@@ -715,7 +715,7 @@ func TestNotifierSendsHighestEligibleThresholdOnce(t *testing.T) {
 		Sender:     sender,
 		Now:        func() time.Time { return time.Unix(120, 0).UTC() },
 		Window:     7 * 24 * time.Hour,
-		Subject:    "[Sub2API] Account policy warning",
+		Subject:    "[{{from_name}}] 账户处罚提醒",
 	}
 
 	if err := n.AfterPenalized(context.Background(), Event{UserID: 42, PenaltyAmount: 0.3, Currency: "USD"}); err != nil {
@@ -1001,6 +1001,7 @@ func defaultTemplate(raw string) string {
 
 func renderBody(tpl string, userID int64, count, threshold int, amount float64, currency string, window time.Duration) string {
 	replacer := strings.NewReplacer(
+		"{{from_name}}", strings.TrimSpace(fromName),
 		"{{user_id}}", fmt.Sprintf("%d", userID),
 		"{{penalty_count}}", fmt.Sprintf("%d", count),
 		"{{threshold}}", fmt.Sprintf("%d", threshold),
@@ -1327,8 +1328,8 @@ Add this block to `README.md` under configuration:
 - `SMTP_FROM_NAME`：发件人名称，默认 `Sub2API Punishment`
 - `SMTP_USE_TLS`：是否启用 TLS，默认 `true`
 - `ALERT_THRESHOLD_LEVELS`：处罚提醒阈值，逗号分隔，例如 `3,5,10`
-- `ALERT_EMAIL_SUBJECT`：统一邮件主题
-- `ALERT_EMAIL_TEMPLATE`：统一邮件正文模板，可留空使用内置模板
+- `ALERT_EMAIL_SUBJECT`：统一邮件主题，默认 `[{{from_name}}] 账户处罚提醒`
+- `ALERT_EMAIL_TEMPLATE`：统一邮件正文模板，可留空使用内置中文模板，支持 `{{from_name}}`、`{{user_id}}`、`{{penalty_count}}`、`{{threshold}}`、`{{penalty_amount}}`、`{{currency}}`、`{{window}}`
 ```
 
 Add this rollout example:

@@ -59,10 +59,10 @@
 - `SMTP_PASSWORD`：SMTP 密码，可选
 - `SMTP_FROM_EMAIL`：发件邮箱
 - `SMTP_FROM_NAME`：发件人名称，默认 `Sub2API Punishment`
-- `SMTP_USE_TLS`：是否启用 STARTTLS，默认 `true`
+- `SMTP_USE_TLS`：是否启用 TLS，默认 `true`；端口为 `465` 时自动使用隐式 TLS，其他常见提交端口走 `STARTTLS`
 - `ALERT_THRESHOLD_LEVELS`：提醒阈值，逗号分隔，例如 `3,5,10`
-- `ALERT_EMAIL_SUBJECT`：提醒邮件主题，默认 `[Sub2API] Account policy warning`
-- `ALERT_EMAIL_TEMPLATE`：提醒邮件正文模板，可选，支持 `{{user_id}}`、`{{penalty_count}}`、`{{threshold}}`、`{{penalty_amount}}`、`{{currency}}`、`{{window}}`
+- `ALERT_EMAIL_SUBJECT`：提醒邮件主题，默认 `[{{from_name}}] 账户处罚提醒`
+- `ALERT_EMAIL_TEMPLATE`：提醒邮件正文模板，可选，留空使用内置中文模板，支持 `{{from_name}}`、`{{user_id}}`、`{{penalty_count}}`、`{{threshold}}`、`{{penalty_amount}}`、`{{currency}}`、`{{window}}`
 
 示例：
 

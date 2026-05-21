@@ -36,6 +36,7 @@ type Config struct {
 	Sender          Sender
 	Thresholds      []int
 	RetentionWindow time.Duration
+	FromName        string
 	SubjectTemplate string
 	BodyTemplate    string
 	Log             io.Writer
@@ -60,6 +61,7 @@ type Notifier struct {
 	sender          Sender
 	thresholds      []int
 	retentionWindow time.Duration
+	fromName        string
 	subjectTemplate string
 	bodyTemplate    string
 	log             io.Writer
@@ -77,6 +79,7 @@ func NewNotifier(cfg Config) *Notifier {
 		sender:          cfg.Sender,
 		thresholds:      append([]int(nil), cfg.Thresholds...),
 		retentionWindow: cfg.RetentionWindow,
+		fromName:        defaultFromName(cfg.FromName),
 		subjectTemplate: strings.TrimSpace(cfg.SubjectTemplate),
 		bodyTemplate:    strings.TrimSpace(cfg.BodyTemplate),
 		log:             cfg.Log,
@@ -120,8 +123,8 @@ func (n *Notifier) AfterPenalized(ctx context.Context, event Event) error {
 
 	msg := Message{
 		To:      email,
-		Subject: render(subjectTemplateDefault(n.subjectTemplate), data(event.UserID, count, threshold, event.PenaltyAmount, event.Currency, n.retentionWindow)),
-		Body:    render(bodyTemplateDefault(n.bodyTemplate), data(event.UserID, count, threshold, event.PenaltyAmount, event.Currency, n.retentionWindow)),
+		Subject: render(subjectTemplateDefault(n.subjectTemplate), data(event.UserID, count, threshold, event.PenaltyAmount, event.Currency, n.retentionWindow, n.fromName)),
+		Body:    render(bodyTemplateDefault(n.bodyTemplate), data(event.UserID, count, threshold, event.PenaltyAmount, event.Currency, n.retentionWindow, n.fromName)),
 	}
 
 	if err := n.sender.Send(ctx, msg); err != nil {
@@ -174,17 +177,17 @@ func subjectTemplateDefault(template string) string {
 	if strings.TrimSpace(template) != "" {
 		return template
 	}
-	return "[Sub2API] Account policy warning"
+	return "[{{from_name}}] 账户处罚提醒"
 }
 
 func bodyTemplateDefault(template string) string {
 	if strings.TrimSpace(template) != "" {
 		return template
 	}
-	return "Your account has reached {{threshold}} successful punishments within the last {{window}}. The current total is {{penalty_count}} for user {{user_id}}. Further violations may lead to additional penalties under operator policy."
+	return "您好，\n\n这是 {{from_name}} 的自动提醒。\n\n处罚原因：生成图片违规\n您的账户在最近 {{window}} 内已累计成功处罚 {{penalty_count}} 次，达到提醒阈值 {{threshold}} 次。\n\n用户ID：{{user_id}}\n\n如后续继续触发处罚，系统可能发送进一步提醒。\n此邮件由系统自动发送，请勿直接回复。"
 }
 
-func data(userID int64, penaltyCount, threshold int, penaltyAmount float64, currency string, window time.Duration) map[string]string {
+func data(userID int64, penaltyCount, threshold int, penaltyAmount float64, currency string, window time.Duration, fromName string) map[string]string {
 	return map[string]string{
 		"user_id":        strconv.FormatInt(userID, 10),
 		"penalty_count":  strconv.Itoa(penaltyCount),
@@ -192,6 +195,7 @@ func data(userID int64, penaltyCount, threshold int, penaltyAmount float64, curr
 		"penalty_amount": fmt.Sprintf("%.2f", penaltyAmount),
 		"currency":       strings.TrimSpace(currency),
 		"window":         window.String(),
+		"from_name":      strings.TrimSpace(fromName),
 	}
 }
 
@@ -201,6 +205,14 @@ func render(template string, data map[string]string) string {
 		out = strings.ReplaceAll(out, "{{"+key+"}}", value)
 	}
 	return out
+}
+
+func defaultFromName(fromName string) string {
+	fromName = strings.TrimSpace(fromName)
+	if fromName == "" {
+		return "Sub2API Punishment"
+	}
+	return fromName
 }
 
 func classifyLookupFailure(err error) string {
@@ -245,13 +257,15 @@ func parseHTTPStatus(err error) (int, bool) {
 }
 
 type SMTPSender struct {
-	Host     string
-	Port     int
-	Username string
-	Password string
-	From     string
-	FromName string
-	UseTLS   bool
+	Host        string
+	Port        int
+	Username    string
+	Password    string
+	From        string
+	FromName    string
+	UseTLS      bool
+	ImplicitTLS bool
+	TLSConfig   *tls.Config
 }
 
 func (s SMTPSender) Send(ctx context.Context, message Message) error {
@@ -263,7 +277,8 @@ func (s SMTPSender) Send(ctx context.Context, message Message) error {
 	}
 
 	addr := fmt.Sprintf("%s:%d", s.Host, s.Port)
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	dialer := &net.Dialer{}
+	conn, err := s.dialSMTPConn(ctx, dialer, addr)
 	if err != nil {
 		return err
 	}
@@ -278,8 +293,8 @@ func (s SMTPSender) Send(ctx context.Context, message Message) error {
 	}
 	defer client.Close()
 
-	if s.UseTLS {
-		if err := client.StartTLS(&tls.Config{ServerName: s.Host}); err != nil {
+	if s.UseTLS && !s.useImplicitTLS() {
+		if err := client.StartTLS(s.tlsConfig()); err != nil {
 			return err
 		}
 	}
@@ -319,6 +334,28 @@ func formattedFrom(name, email string) string {
 		return email
 	}
 	return fmt.Sprintf("%s <%s>", name, email)
+}
+
+func (s SMTPSender) useImplicitTLS() bool {
+	return s.UseTLS && (s.ImplicitTLS || s.Port == 465)
+}
+
+func (s SMTPSender) tlsConfig() *tls.Config {
+	if s.TLSConfig == nil {
+		return &tls.Config{ServerName: s.Host}
+	}
+	cfg := s.TLSConfig.Clone()
+	if strings.TrimSpace(cfg.ServerName) == "" {
+		cfg.ServerName = s.Host
+	}
+	return cfg
+}
+
+func (s SMTPSender) dialSMTPConn(ctx context.Context, dialer *net.Dialer, addr string) (net.Conn, error) {
+	if s.useImplicitTLS() {
+		return tls.DialWithDialer(dialer, "tcp", addr, s.tlsConfig())
+	}
+	return dialer.DialContext(ctx, "tcp", addr)
 }
 
 func (n *Notifier) logf(format string, args ...any) {

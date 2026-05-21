@@ -40,8 +40,8 @@ func TestLoadFromEnvAlertConfigDefaultsDisabled(t *testing.T) {
 	if !cfg.SMTPUseTLS {
 		t.Fatal("SMTPUseTLS should default to true")
 	}
-	if cfg.AlertEmailSubject != "[Sub2API] Account policy warning" {
-		t.Fatalf("AlertEmailSubject = %q, want default subject", cfg.AlertEmailSubject)
+	if cfg.AlertEmailSubject != "[{{from_name}}] 账户处罚提醒" {
+		t.Fatalf("AlertEmailSubject = %q, want default subject template", cfg.AlertEmailSubject)
 	}
 	if len(cfg.AlertThresholdLevels) != 0 {
 		t.Fatalf("AlertThresholdLevels = %#v, want empty when SMTP is disabled", cfg.AlertThresholdLevels)

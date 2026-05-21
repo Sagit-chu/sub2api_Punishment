@@ -41,6 +41,7 @@ func main() {
 			Sender:          alert.SMTPSender{Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFromEmail, FromName: cfg.SMTPFromName, UseTLS: cfg.SMTPUseTLS},
 			Thresholds:      cfg.AlertThresholdLevels,
 			RetentionWindow: cfg.RetentionWindow,
+			FromName:        cfg.SMTPFromName,
 			SubjectTemplate: cfg.AlertEmailSubject,
 			BodyTemplate:    cfg.AlertEmailTemplate,
 			Log:             os.Stdout,

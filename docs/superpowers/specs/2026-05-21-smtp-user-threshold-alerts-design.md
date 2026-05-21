@@ -85,7 +85,7 @@ SMTP_FROM_EMAIL=
 SMTP_FROM_NAME=Sub2API Punishment
 SMTP_USE_TLS=true
 ALERT_THRESHOLD_LEVELS=3,5,10
-ALERT_EMAIL_SUBJECT=[Sub2API] Account policy warning
+ALERT_EMAIL_SUBJECT=[{{from_name}}] 账户处罚提醒
 ALERT_EMAIL_TEMPLATE=
 ```
 
@@ -104,10 +104,27 @@ Validation rules:
   ignored.
 
 The default email body should be built into the code so operators do not need to
-set `ALERT_EMAIL_TEMPLATE` for the feature to work.
+set `ALERT_EMAIL_TEMPLATE` for the feature to work. The default subject and body
+are:
+
+```text
+[{{from_name}}] 账户处罚提醒
+您好，
+
+这是 {{from_name}} 的自动提醒。
+
+处罚原因：生成图片违规
+您的账户在最近 {{window}} 内已累计成功处罚 {{penalty_count}} 次，达到提醒阈值 {{threshold}} 次。
+
+用户ID：{{user_id}}
+
+如后续继续触发处罚，系统可能发送进一步提醒。
+此邮件由系统自动发送，请勿直接回复。
+```
 
 Supported subject and body template placeholders:
 
+- `{{from_name}}`
 - `{{user_id}}`
 - `{{penalty_count}}`
 - `{{threshold}}`
@@ -236,12 +253,13 @@ Use one template for all thresholds.
 The default subject:
 
 ```text
-[Sub2API] Account policy warning
+[{{from_name}}] 账户处罚提醒
 ```
 
 The default body should explain:
 
-- a policy-related request was punished
+- the sender name from `SMTP_FROM_NAME`
+- the fixed punishment reason `生成图片违规`
 - the current counted punishment total within the retention window
 - the threshold that triggered the alert
 - further violations may lead to additional penalties according to operator
