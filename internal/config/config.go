@@ -3,53 +3,81 @@ package config
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
 type Config struct {
-	BaseURL         string
-	AdminEmail      string
-	AdminPassword   string
-	PollInterval    time.Duration
-	LookbackWindow  time.Duration
-	RetentionWindow time.Duration
-	PageSize        int
-	PenaltyEnabled  bool
-	PenaltyAmount   float64
-	PenaltyCurrency string
-	MatchCodes      []string
-	SQLitePath      string
-	HTTPTimeout     time.Duration
-	MaxRetries      int
-	RetryBackoff    time.Duration
-	RetryBackoffMax time.Duration
-	LogLevel        string
-	DryRun          bool
+	BaseURL              string
+	AdminEmail           string
+	AdminPassword        string
+	PollInterval         time.Duration
+	LookbackWindow       time.Duration
+	RetentionWindow      time.Duration
+	PageSize             int
+	PenaltyEnabled       bool
+	PenaltyAmount        float64
+	PenaltyCurrency      string
+	MatchCodes           []string
+	SQLitePath           string
+	HTTPTimeout          time.Duration
+	MaxRetries           int
+	RetryBackoff         time.Duration
+	RetryBackoffMax      time.Duration
+	LogLevel             string
+	DryRun               bool
+	SMTPEnabled          bool
+	SMTPHost             string
+	SMTPPort             int
+	SMTPUsername         string
+	SMTPPassword         string
+	SMTPFromEmail        string
+	SMTPFromName         string
+	SMTPUseTLS           bool
+	AlertThresholdLevels []int
+	AlertEmailSubject    string
+	AlertEmailTemplate   string
 }
 
 func LoadFromEnv(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		BaseURL:         strings.TrimRight(strings.TrimSpace(getenv("SUB2API_BASE_URL")), "/"),
-		AdminEmail:      strings.TrimSpace(getenv("SUB2API_ADMIN_EMAIL")),
-		AdminPassword:   strings.TrimSpace(getenv("SUB2API_ADMIN_PASSWORD")),
-		PollInterval:    durationEnv(getenv, "POLL_INTERVAL", 5*time.Second),
-		LookbackWindow:  durationEnv(getenv, "LOOKBACK_WINDOW", 2*time.Minute),
-		RetentionWindow: durationEnv(getenv, "RETENTION_WINDOW", 7*24*time.Hour),
-		PageSize:        intEnv(getenv, "PAGE_SIZE", 100),
-		PenaltyEnabled:  boolEnv(getenv, "PENALTY_ENABLED", true),
-		PenaltyAmount:   floatEnv(getenv, "PENALTY_AMOUNT", 1.0),
-		PenaltyCurrency: stringEnv(getenv, "PENALTY_CURRENCY", "USD"),
-		MatchCodes:      splitCSV(stringEnv(getenv, "MATCH_CODES", "content_policy_violation,auto_suspected_policy_violation")),
-		SQLitePath:      stringEnv(getenv, "SQLITE_PATH", "./data/punishment.db"),
-		HTTPTimeout:     durationEnv(getenv, "HTTP_TIMEOUT", 10*time.Second),
-		MaxRetries:      intEnv(getenv, "MAX_RETRIES", 5),
-		RetryBackoff:    durationEnv(getenv, "RETRY_BACKOFF", 2*time.Second),
-		RetryBackoffMax: durationEnv(getenv, "RETRY_BACKOFF_MAX", 60*time.Second),
-		LogLevel:        stringEnv(getenv, "LOG_LEVEL", "info"),
-		DryRun:          boolEnv(getenv, "DRY_RUN", false),
+		BaseURL:            strings.TrimRight(strings.TrimSpace(getenv("SUB2API_BASE_URL")), "/"),
+		AdminEmail:         strings.TrimSpace(getenv("SUB2API_ADMIN_EMAIL")),
+		AdminPassword:      strings.TrimSpace(getenv("SUB2API_ADMIN_PASSWORD")),
+		PollInterval:       durationEnv(getenv, "POLL_INTERVAL", 5*time.Second),
+		LookbackWindow:     durationEnv(getenv, "LOOKBACK_WINDOW", 2*time.Minute),
+		RetentionWindow:    durationEnv(getenv, "RETENTION_WINDOW", 7*24*time.Hour),
+		PageSize:           intEnv(getenv, "PAGE_SIZE", 100),
+		PenaltyEnabled:     boolEnv(getenv, "PENALTY_ENABLED", true),
+		PenaltyAmount:      floatEnv(getenv, "PENALTY_AMOUNT", 1.0),
+		PenaltyCurrency:    stringEnv(getenv, "PENALTY_CURRENCY", "USD"),
+		MatchCodes:         splitCSV(stringEnv(getenv, "MATCH_CODES", "content_policy_violation,auto_suspected_policy_violation")),
+		SQLitePath:         stringEnv(getenv, "SQLITE_PATH", "./data/punishment.db"),
+		HTTPTimeout:        durationEnv(getenv, "HTTP_TIMEOUT", 10*time.Second),
+		MaxRetries:         intEnv(getenv, "MAX_RETRIES", 5),
+		RetryBackoff:       durationEnv(getenv, "RETRY_BACKOFF", 2*time.Second),
+		RetryBackoffMax:    durationEnv(getenv, "RETRY_BACKOFF_MAX", 60*time.Second),
+		LogLevel:           stringEnv(getenv, "LOG_LEVEL", "info"),
+		DryRun:             boolEnv(getenv, "DRY_RUN", false),
+		SMTPEnabled:        boolEnv(getenv, "SMTP_ENABLED", false),
+		SMTPHost:           strings.TrimSpace(getenv("SMTP_HOST")),
+		SMTPPort:           intEnv(getenv, "SMTP_PORT", 587),
+		SMTPUsername:       strings.TrimSpace(getenv("SMTP_USERNAME")),
+		SMTPPassword:       strings.TrimSpace(getenv("SMTP_PASSWORD")),
+		SMTPFromEmail:      strings.TrimSpace(getenv("SMTP_FROM_EMAIL")),
+		SMTPFromName:       stringEnv(getenv, "SMTP_FROM_NAME", "Sub2API Punishment"),
+		SMTPUseTLS:         boolEnv(getenv, "SMTP_USE_TLS", true),
+		AlertEmailSubject:  stringEnv(getenv, "ALERT_EMAIL_SUBJECT", "[Sub2API] Account policy warning"),
+		AlertEmailTemplate: strings.TrimSpace(getenv("ALERT_EMAIL_TEMPLATE")),
 	}
+
+	thresholds, err := intCSVEnv(getenv("ALERT_THRESHOLD_LEVELS"))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.AlertThresholdLevels = thresholds
 
 	switch {
 	case cfg.BaseURL == "":
@@ -62,6 +90,14 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, errors.New("PENALTY_AMOUNT must be greater than zero")
 	case len(cfg.MatchCodes) == 0:
 		return Config{}, errors.New("MATCH_CODES must not be empty")
+	case cfg.SMTPEnabled && cfg.SMTPHost == "":
+		return Config{}, errors.New("SMTP_HOST is required when SMTP_ENABLED=true")
+	case cfg.SMTPEnabled && cfg.SMTPPort <= 0:
+		return Config{}, errors.New("SMTP_PORT must be greater than zero when SMTP_ENABLED=true")
+	case cfg.SMTPEnabled && cfg.SMTPFromEmail == "":
+		return Config{}, errors.New("SMTP_FROM_EMAIL is required when SMTP_ENABLED=true")
+	case cfg.SMTPEnabled && len(cfg.AlertThresholdLevels) == 0:
+		return Config{}, errors.New("ALERT_THRESHOLD_LEVELS must not be empty when SMTP_ENABLED=true")
 	}
 
 	return cfg, nil
@@ -134,6 +170,34 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
+}
+
+func intCSVEnv(raw string) ([]int, error) {
+	parts := strings.Split(strings.TrimSpace(raw), ",")
+	if len(parts) == 1 && strings.TrimSpace(parts[0]) == "" {
+		return nil, nil
+	}
+
+	seen := make(map[int]struct{}, len(parts))
+	out := make([]int, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			continue
+		}
+		value, err := strconv.Atoi(trimmed)
+		if err != nil || value <= 0 {
+			return nil, fmt.Errorf("ALERT_THRESHOLD_LEVELS contains invalid positive integer %q", trimmed)
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+
+	sort.Ints(out)
+	return out, nil
 }
 
 func (c Config) Usage() string {
