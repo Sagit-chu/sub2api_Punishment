@@ -46,6 +46,12 @@ type SystemLog struct {
 	ClientRequestID string `json:"client_request_id"`
 }
 
+type User struct {
+	ID       int64  `json:"id"`
+	Email    string `json:"email"`
+	Username string `json:"username"`
+}
+
 type paginatedEnvelope[T any] struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -164,6 +170,12 @@ func (c *Client) ListSystemLogs(ctx context.Context, query Query) ([]SystemLog, 
 		return nil, err
 	}
 	return out.Data.Items, nil
+}
+
+func (c *Client) GetUser(ctx context.Context, id int64) (User, error) {
+	var out detailEnvelope[User]
+	err := c.get(ctx, fmt.Sprintf("/api/v1/admin/users/%d", id), nil, &out)
+	return out.Data, err
 }
 
 func (c *Client) SubtractBalance(ctx context.Context, userID int64, amount float64, note, idemKey string) error {

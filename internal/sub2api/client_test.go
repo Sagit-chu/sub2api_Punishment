@@ -108,3 +108,43 @@ func TestClientSubtractBalanceSendsBearerAndIdempotencyKey(t *testing.T) {
 		t.Fatalf("loginCalls = %d, want 1", loginCalls)
 	}
 }
+
+func TestClientGetUserReturnsPrimaryEmail(t *testing.T) {
+	var loginCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			loginCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"access_token":"access-token","token_type":"Bearer"}}`))
+		case "/api/v1/admin/users/42":
+			if r.Method != http.MethodGet {
+				t.Fatalf("method = %s", r.Method)
+			}
+			if got := r.Header.Get("Authorization"); got != "Bearer access-token" {
+				t.Fatalf("Authorization = %q", got)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"id":42,"email":"primary@example.com","username":"alice"}}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "admin@example.com", "secret", 5*time.Second)
+	if err != nil {
+		t.Fatalf("NewClient returned error: %v", err)
+	}
+
+	user, err := client.GetUser(context.Background(), 42)
+	if err != nil {
+		t.Fatalf("GetUser returned error: %v", err)
+	}
+	if loginCalls != 1 {
+		t.Fatalf("loginCalls = %d, want 1", loginCalls)
+	}
+	if user.ID != 42 || user.Email != "primary@example.com" || user.Username != "alice" {
+		t.Fatalf("GetUser decoded %+v", user)
+	}
+}
