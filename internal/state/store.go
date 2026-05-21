@@ -19,6 +19,12 @@ const (
 	StatusFailedPermanent   = "failed_permanent"
 	StatusSkippedMissingID  = "skipped_missing_identity"
 	StatusIgnoredNoExactHit = "ignored_unmatched_policy_text"
+
+	AlertStatusPending             = "pending"
+	AlertStatusSent                = "sent"
+	AlertStatusSkippedMissingEmail = "skipped_missing_email"
+	AlertStatusFailedRetryable     = "failed_retryable"
+	AlertStatusFailedPermanent     = "failed_permanent"
 )
 
 type Record struct {
@@ -35,6 +41,17 @@ type Record struct {
 	LastError       string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+type AlertRecord struct {
+	UserID       int64
+	Threshold    int
+	PenaltyCount int
+	Email        string
+	Status       string
+	LastError    string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type Store struct {
@@ -77,6 +94,18 @@ func (s *Store) init() error {
 			last_error TEXT NOT NULL DEFAULT '',
 			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+
+		CREATE TABLE IF NOT EXISTS alert_records (
+			user_id INTEGER NOT NULL,
+			threshold INTEGER NOT NULL,
+			penalty_count INTEGER NOT NULL DEFAULT 0,
+			email TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL,
+			last_error TEXT NOT NULL DEFAULT '',
+			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (user_id, threshold)
 		)
 	`)
 	return err
@@ -120,6 +149,40 @@ func (s *Store) GetByPenaltyKey(ctx context.Context, penaltyKey string) (Record,
 	)
 	if err == sql.ErrNoRows {
 		return Record{}, false, nil
+	}
+	return record, err == nil, err
+}
+
+func (s *Store) UpsertAlert(ctx context.Context, record AlertRecord) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO alert_records (
+			user_id, threshold, penalty_count, email, status, last_error
+		) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id, threshold) DO UPDATE SET
+			penalty_count = excluded.penalty_count,
+			email = excluded.email,
+			status = excluded.status,
+			last_error = excluded.last_error,
+			updated_at = CURRENT_TIMESTAMP
+	`, record.UserID, record.Threshold, record.PenaltyCount, record.Email, record.Status, record.LastError)
+	return err
+}
+
+func (s *Store) GetAlert(ctx context.Context, userID int64, threshold int) (AlertRecord, bool, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT user_id, threshold, penalty_count, email, status, last_error,
+		       created_at, updated_at
+		  FROM alert_records
+		 WHERE user_id = ? AND threshold = ?
+	`, userID, threshold)
+
+	var record AlertRecord
+	err := row.Scan(
+		&record.UserID, &record.Threshold, &record.PenaltyCount, &record.Email, &record.Status, &record.LastError,
+		&record.CreatedAt, &record.UpdatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return AlertRecord{}, false, nil
 	}
 	return record, err == nil, err
 }
@@ -171,11 +234,34 @@ func (s *Store) ListFailed(ctx context.Context) ([]Record, error) {
 	return out, rows.Err()
 }
 
+func (s *Store) CountPenalizedByUserSince(ctx context.Context, userID int64, since time.Time) (int, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		  FROM audit_records
+		 WHERE user_id = ?
+		   AND status = ?
+		   AND updated_at >= ?
+	`, userID, StatusPenalized, since.UTC().Format(time.RFC3339Nano))
+
+	var count int
+	if err := row.Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 func (s *Store) PruneOlderThan(ctx context.Context, cutoff time.Time) error {
-	_, err := s.db.ExecContext(ctx, `
+	cutoffValue := cutoff.UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `
 		DELETE FROM audit_records
 		 WHERE updated_at < ?
-	`, cutoff.UTC().Format(time.RFC3339Nano))
+	`, cutoffValue); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM alert_records
+		 WHERE updated_at < ?
+	`, cutoffValue)
 	return err
 }
 
